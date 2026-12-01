@@ -1,0 +1,558 @@
+<html>
+<head>
+
+<title>File Encoding Manager</title>
+
+<HTA:APPLICATION
+APPLICATIONNAME="EncodingManager"
+ID="EncodingManager"
+BORDER="thin"
+CAPTION="yes"
+SHOWINTASKBAR="yes"
+SINGLEINSTANCE="yes"
+SCROLL="yes"
+/>
+
+<style>
+
+body{
+    font-family:Segoe UI;
+    font-size:10pt;
+    margin:10px;
+}
+
+input,select{
+    padding:4px;
+    margin:2px;
+}
+
+table{
+    border-collapse:collapse;
+    width:100%;
+}
+
+th{
+    background:#0078D7;
+    color:white;
+    padding:5px;
+    text-align:left;
+}
+
+td{
+    border:1px solid #cccccc;
+    padding:4px;
+}
+
+#results{
+    height:400px;
+    overflow:auto;
+    border:1px solid #cccccc;
+}
+
+.summary{
+    margin-top:10px;
+    padding:5px;
+    border:1px solid #cccccc;
+    background:#f5f5f5;
+}
+
+</style>
+
+<script language="VBScript">
+
+Option Explicit
+
+Dim gCsvFile
+gCsvFile = "scan_results.csv"
+
+Sub BrowseFolder()
+
+    Dim objShell
+    Dim objFolder
+
+    Set objShell = CreateObject("Shell.Application")
+    Set objFolder = objShell.BrowseForFolder(0,"Select Folder",0)
+
+    If Not objFolder Is Nothing Then
+        txtFolder.Value = objFolder.Self.Path
+    End If
+
+End Sub
+
+Sub ScanFiles()
+
+    Dim shell
+    Dim cmd
+    Dim includeSub
+
+    If Trim(txtFolder.Value) = "" Then
+
+        MsgBox "Please select a folder."
+        Exit Sub
+
+    End If
+
+    If Trim(txtFilter.Value) = "" Then
+
+        MsgBox "Please enter a file filter."
+        Exit Sub
+
+    End If
+
+    includeSub = "0"
+
+    If chkRecursive.Checked Then
+        includeSub = "1"
+    End If
+
+    cmd = "powershell -ExecutionPolicy Bypass -NoProfile -File ""ScanFiles.ps1"" """ _
+          & txtFolder.Value & """ """ _
+          & txtFilter.Value & """ " _
+          & includeSub
+
+    lblStatus.InnerHTML = "Scanning..."
+
+    Set shell = CreateObject("WScript.Shell")
+
+    shell.Run cmd,1,True
+	
+	Dim fso
+	Dim ts
+	Dim statusText
+
+	Set fso = CreateObject("Scripting.FileSystemObject")
+
+	If fso.FileExists("conversion_status.txt") Then
+
+		Set ts = fso.OpenTextFile("conversion_status.txt",1)
+
+		statusText = Replace(ts.ReadAll,vbCrLf,"<br>")
+
+		ts.Close
+
+		lblStatus.InnerHTML = _
+			"<font color='green'>Conversion Completed</font><br>" & _
+			statusText
+
+	End If
+
+    LoadResults
+
+    lblStatus.InnerHTML = "Scan completed"
+
+End Sub
+
+Sub LoadResults()
+
+    Dim fso
+    Dim ts
+    Dim row
+    Dim html
+    Dim line
+    Dim cols
+
+    Dim cntANSI
+    Dim cntUTF8
+    Dim cntUTF8BOM
+    Dim cntUTF16LE
+    Dim cntUTF16BE
+    Dim total
+
+    Set fso = CreateObject("Scripting.FileSystemObject")
+
+    If Not fso.FileExists(gCsvFile) Then Exit Sub
+
+    Set ts = fso.OpenTextFile(gCsvFile,1)
+
+    html = ""
+
+    html = html & "<table>"
+    html = html & "<tr>"
+    html = html & "<th>Select</th>"
+    html = html & "<th>File Name</th>"
+    html = html & "<th>Encoding</th>"
+    html = html & "<th>Size KB</th>"
+    html = html & "<th>Modified</th>"
+    html = html & "<th>Path</th>"
+    html = html & "</tr>"
+
+    If Not ts.AtEndOfStream Then
+        ts.ReadLine
+    End If
+
+    Do Until ts.AtEndOfStream
+
+        line = ts.ReadLine
+
+        cols = SplitCsv(line)
+
+        If UBound(cols) >= 4 Then
+
+            total = total + 1
+
+            Select Case UCase(cols(1))
+
+                Case "ANSI"
+                    cntANSI = cntANSI + 1
+
+                Case "UTF8"
+                    cntUTF8 = cntUTF8 + 1
+
+                Case "UTF8-BOM"
+                    cntUTF8BOM = cntUTF8BOM + 1
+
+                Case "UTF16-LE"
+                    cntUTF16LE = cntUTF16LE + 1
+
+                Case "UTF16-BE"
+                    cntUTF16BE = cntUTF16BE + 1
+
+            End Select
+
+            html = html & "<tr>"
+
+            html = html & "<td>"
+            html = html & "<input type='checkbox' "
+            html = html & "name='filecheck' "
+            html = html & "checked "
+            html = html & "encoding='" & cols(1) & "' "
+            html = html & "filepath='" & cols(4) & "'>"
+            html = html & "</td>"
+
+            html = html & "<td>" & cols(0) & "</td>"
+            html = html & "<td>" & cols(1) & "</td>"
+            html = html & "<td>" & cols(2) & "</td>"
+            html = html & "<td>" & cols(3) & "</td>"
+            html = html & "<td>" & cols(4) & "</td>"
+
+            html = html & "</tr>"
+
+        End If
+
+    Loop
+
+    html = html & "</table>"
+
+    results.InnerHTML = html
+
+    lblSummary.InnerHTML = _
+        "Files Scanned: " & total & _
+        "<br>ANSI: " & cntANSI & _
+        "<br>UTF8: " & cntUTF8 & _
+        "<br>UTF8-BOM: " & cntUTF8BOM & _
+        "<br>UTF16-LE: " & cntUTF16LE & _
+        "<br>UTF16-BE: " & cntUTF16BE
+
+    ts.Close
+
+End Sub
+
+Function SplitCsv(strLine)
+
+    Dim arr()
+
+    ReDim arr(4)
+
+    Dim tmp
+
+    tmp = Split(Replace(strLine, Chr(34), ""), ",")
+
+    arr(0) = tmp(0)
+    arr(1) = tmp(1)
+    arr(2) = tmp(2)
+    arr(3) = tmp(3)
+    arr(4) = tmp(4)
+
+    SplitCsv = arr
+
+End Function
+
+Sub SelectAll()
+
+    SetSelection True
+
+End Sub
+
+Sub UnselectAll()
+
+    SetSelection False
+
+End Sub
+
+Sub SetSelection(state)
+
+    Dim elems
+    Dim i
+
+    Set elems = Document.all.tags("INPUT")
+
+    For i = 0 To elems.Length-1
+
+        If LCase(elems(i).Name)="filecheck" Then
+            elems(i).Checked = state
+        End If
+
+    Next
+
+End Sub
+
+Sub SelectANSI()
+
+    FilterSelection "ANSI"
+
+End Sub
+
+Sub SelectUTF8BOM()
+
+    FilterSelection "UTF8-BOM"
+
+End Sub
+
+Sub SelectNonUTF8()
+
+    Dim elems
+    Dim i
+
+    Set elems = Document.all.tags("INPUT")
+
+    For i = 0 To elems.Length-1
+
+        If LCase(elems(i).Name)="filecheck" Then
+
+            elems(i).Checked = _
+                (UCase(elems(i).getAttribute("encoding")) <> "UTF8")
+
+        End If
+
+    Next
+
+End Sub
+
+Sub FilterSelection(enc)
+
+    Dim elems
+    Dim i
+
+    Set elems = Document.all.tags("INPUT")
+
+    For i = 0 To elems.Length-1
+
+        If LCase(elems(i).Name)="filecheck" Then
+
+            elems(i).Checked = _
+                (UCase(elems(i).getAttribute("encoding")) = UCase(enc))
+
+        End If
+
+    Next
+
+End Sub
+
+Sub txtSearch_OnKeyUp()
+
+    Dim filter
+    Dim rows
+    Dim txt
+    Dim i
+
+    filter = LCase(Trim(txtSearch.Value))
+
+    Set rows = results.all.tags("TR")
+
+    For i = 1 To rows.Length - 1
+
+        txt = LCase(rows(i).innerText)
+
+        If filter = "" Then
+
+            rows(i).style.display = ""
+
+        ElseIf InStr(txt, filter) > 0 Then
+
+            rows(i).style.display = ""
+
+        Else
+
+            rows(i).style.display = "none"
+
+        End If
+
+    Next
+
+End Sub
+
+Sub ConvertSelected()
+
+    Dim elems
+    Dim i
+    Dim fso
+    Dim outFile
+    Dim shell
+    Dim cmd
+
+    Set fso = CreateObject("Scripting.FileSystemObject")
+
+    Set outFile = fso.CreateTextFile("selectedfiles.txt", True)
+
+    Set elems = Document.all.tags("INPUT")
+
+    For i = 0 To elems.Length - 1
+
+        If LCase(elems(i).Name) = "filecheck" Then
+
+            If elems(i).Checked Then
+
+                outFile.WriteLine elems(i).getAttribute("filepath")
+
+            End If
+
+        End If
+
+    Next
+
+    outFile.Close
+
+    lblStatus.InnerHTML = "Converting files..."
+
+    cmd = "powershell -ExecutionPolicy Bypass -NoProfile -File ""ConvertFiles.ps1"" """ _
+          & cboEncoding.Value & """"
+
+    Set shell = CreateObject("WScript.Shell")
+
+    shell.Run cmd, 1, True
+
+    lblStatus.InnerHTML = "Conversion completed. Rescanning..."
+
+    ScanFiles
+
+    lblStatus.InnerHTML = "Conversion and rescan completed."
+
+    MsgBox "Conversion completed successfully."
+
+End Sub
+
+Sub UpdateSelectedCount()
+
+    Dim elems
+    Dim i
+    Dim cnt
+
+    cnt = 0
+
+    Set elems = Document.all.tags("INPUT")
+
+    For i = 0 To elems.Length - 1
+
+        If LCase(elems(i).Name) = "filecheck" Then
+
+            If elems(i).Checked Then
+                cnt = cnt + 1
+            End If
+
+        End If
+
+    Next
+
+    lblSelected.InnerHTML = "Selected Files: " & cnt
+
+End Sub
+
+</script>
+
+</head>
+
+<body>
+
+<h2>File Encoding Manager</h2>
+
+Folder
+
+<br>
+
+<input type="text" id="txtFolder" size="80">
+
+<input type="button" value="Browse" onclick="BrowseFolder">
+
+<br><br>
+
+File Types
+
+<br>
+
+<input type="text"
+       id="txtFilter"
+       size="60"
+       value="*.sql;*.xml">
+
+<br><br>
+
+<input type="checkbox"
+       id="chkRecursive"
+       checked>
+
+Include Subfolders
+
+<br><br>
+
+<input type="button"
+       value="Scan"
+       onclick="ScanFiles">
+
+<hr>
+
+Convert To
+
+<select id="cboEncoding">
+
+<option value="utf8nobom">UTF8 No BOM</option>
+<option value="utf8bom">UTF8 BOM</option>
+<option value="utf16le">UTF16 LE</option>
+<option value="utf16be">UTF16 BE</option>
+<option value="ascii">ASCII</option>
+
+</select>
+
+<input type="button"
+       value="Select All"
+       onclick="SelectAll">
+
+<input type="button"
+       value="Unselect All"
+       onclick="UnselectAll">
+
+<input type="button"
+       value="Select ANSI"
+       onclick="SelectANSI">
+
+<input type="button"
+       value="Select UTF8 BOM"
+       onclick="SelectUTF8BOM">
+
+<input type="button"
+       value="Select Non UTF8"
+       onclick="SelectNonUTF8">
+
+<input type="button"
+       value="Convert Selected"
+       onclick="ConvertSelected">
+
+<hr>
+
+Search
+
+<br>
+
+<input type="text"
+       id="txtSearch"
+       size="40">
+
+<hr>
+
+<div id="lblStatus"></div>
+
+<div id="results"></div>
+
+<div id="lblSummary" class="summary"></div>
+
+</body>
+</html>
